@@ -42,7 +42,7 @@ private:
     float max_steering_angle = 20.0 * M_PI / 180.0;
 
     float waypoint_radius = .1;
-    float waypoint_final_radius = .1;
+    float waypoint_final_radius = .2;
 
     bool waypoints_initialized = false;
 
@@ -104,31 +104,23 @@ private:
         return output_angle;
     }
 
-    bool waypoint_reached(Coordinate& current, size_t waypoint_idx) {
-        Waypoint target = waypoints[waypoint_idx];
+    bool waypoint_reached(Coordinate& current, size_t targ) {
+        Waypoint A = waypoints[targ];
+        bool last = targ >= waypoints.size() - 1;
+        Waypoint B = waypoints[targ + (last ? -1 : 1)];
 
-        float dist = dist_to_waypoint(current, target);
-        bool final = waypoint_idx == waypoints.size() - 1;
-        float radius = final ? waypoint_final_radius : waypoint_radius;
-
-        if (dist < radius) {
+        float cx = current.x - A.x;
+        float cy = current.y - A.y;
+        float dist = sqrt(cx * cx + cy * cy);
+        if (dist < 0.01 || (last && dist < waypoint_final_radius)){
             return true;
         }
 
-        // Check if passed line seg
-        float dot;
+        float dx = B.x - A.x;
+        float dy = B.y - A.y;
+        float dot = cx * dx + cy * dy;
 
-        if (final) {
-            Waypoint prev = waypoints[waypoint_idx - 1];
-            dot = (current.x - target.x) * (target.x - prev.x)
-                  + (current.y - target.y) * (target.y - prev.y);
-        } else {
-            Waypoint next = waypoints[waypoint_idx + 1];
-            dot = (current.x - target.x) * (next.x - target.x)
-                  + (current.y - target.y) * (next.y - target.y);
-        }
-
-        return dist < .2;
+        return dot > 0;
     }
 
     float find_steering_angle(Coordinate& current, Waypoint& target) {
@@ -193,7 +185,7 @@ private:
             msg->twist.twist.linear.x);
 
         // Skip reached waypoints
-        while (waypoint_reached(current, current_waypoint)) {
+        while (waypoint_reached(current, current_waypoint + 1)) {
             current_waypoint++;
             if (current_waypoint >= waypoints.size()) {
                 waypoints_initialized = false;
@@ -202,24 +194,23 @@ private:
             }
         }
 
-        Waypoint target = waypoints[current_waypoint];
+        Waypoint cur = waypoints[current_waypoint];
 
-        // RCLCPP_INFO(this->get_logger(), "Target: %f, %f", target.x, target.y);
+        RCLCPP_INFO(this->get_logger(), "Target waypoint idx=%zu: (%.3f, %.3f) v=%.2f",
+            current_waypoint, cur.x, cur.y, cur.v);
 
-        float steering_angle = find_steering_angle(current, target);
+        if (cur.v > .01 && cur.v < .1) {
+            cur.v = .1;
+        } else if (cur.v < -.01 && cur.v > -.1) {
+            cur.v = -.1;
+        }
+
+        // float steering_angle = find_steering_angle(current, target);
 
         // RCLCPP_INFO(this->get_logger(), "Target Steering: %f", steering_angle);
 
-        float vel = 0;
-
-        if (target.v > .01 && target.v < .4) {
-            target.v = .4;
-        } else if (target.v < -.01 && target.v > -.4) {
-            target.v = -.4;
-        }
-
-        // publish_ackermann_drive(steering_angle, vel);
-        publish_ackermann_drive(target.tau, target.v);
+        // publish_ackermann_drive(steering_angle, target.v);
+        publish_ackermann_drive(cur.tau, cur.v);
     }
 
     void trajectory_callback(const cev_msgs::msg::Trajectory::SharedPtr msg) {

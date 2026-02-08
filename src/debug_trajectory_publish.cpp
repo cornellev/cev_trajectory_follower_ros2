@@ -72,6 +72,12 @@ private:
         waypoint.x = x;
         waypoint.y = y;
         waypoint.v = v;
+        waypoint.cte = 0.0f;
+        waypoint.along_track = 0.0f;
+        waypoint.costmap_cost = 0.0f;
+        waypoint.cte_bad = 0.0f;
+        waypoint.obs_bad = 0.0f;
+        waypoint.along_track_penalty = 0.0f;
         trajectory.waypoints.push_back(waypoint);
     }
 
