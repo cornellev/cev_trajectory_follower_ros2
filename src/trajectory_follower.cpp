@@ -1,5 +1,7 @@
 #include <vector>
 #include <cmath>
+#include <algorithm>
+#include <limits>
 #include "rclcpp/rclcpp.hpp"
 #include "ackermann_msgs/msg/ackermann_drive.hpp"
 #include "nav_msgs/msg/odometry.hpp"
@@ -38,8 +40,8 @@ public:
     }
 
 private:
-    float min_steering_angle = -20.0 * M_PI / 180.0;
-    float max_steering_angle = 20.0 * M_PI / 180.0;
+    float min_steering_angle = -0.586f;  // sim max ~33.6 deg; use full range
+    float max_steering_angle =  0.586f;
 
     float waypoint_radius = .1;
     float waypoint_final_radius = .1;
@@ -135,6 +137,27 @@ private:
         return angle_to_waypoint(current, target);
     }
 
+    size_t find_target_index(const Coordinate& current) {
+        if (waypoints.empty()) {
+            return 0;
+        }
+
+        const float heading_x = std::cos(current.theta);
+        const float heading_y = std::sin(current.theta);
+        for (size_t i = 1; i < waypoints.size(); ++i) {
+            const auto& waypoint = waypoints[i];
+            float dx = waypoint.x - current.x;
+            float dy = waypoint.y - current.y;
+            float forward = dx * heading_x + dy * heading_y;
+            float dist = std::hypot(dx, dy);
+            if (forward > 0.10f || dist > 0.25f) {
+                return i;
+            }
+        }
+
+        return waypoints.size() - 1;
+    }
+
     void publish_ackermann_drive(float steering_angle, float speed) {
         auto ackermann_msg = ackermann_msgs::msg::AckermannDrive();
         ackermann_msg.steering_angle = normalize_angle(steering_angle);
@@ -192,25 +215,22 @@ private:
         Coordinate current = Coordinate(map_pose.pose.position.x, map_pose.pose.position.y, yaw,
             msg->twist.twist.linear.x);
 
-        // Skip reached waypoints
-        while (waypoint_reached(current, current_waypoint)) {
-            current_waypoint++;
-            if (current_waypoint >= waypoints.size()) {
-                waypoints_initialized = false;
-                publish_ackermann_drive(0.0, 0.0);
-                return;
-            }
+        if (waypoint_reached(current, waypoints.size() - 1)) {
+            waypoints_initialized = false;
+            publish_ackermann_drive(0.0, 0.0);
+            return;
         }
 
+        current_waypoint = find_target_index(current);
         Waypoint target = waypoints[current_waypoint];
 
         // RCLCPP_INFO(this->get_logger(), "Target: %f, %f", target.x, target.y);
 
-        float steering_angle = find_steering_angle(current, target);
+        float steering_angle = std::isfinite(target.tau)
+            ? target.tau
+            : find_steering_angle(current, target);
 
         // RCLCPP_INFO(this->get_logger(), "Target Steering: %f", steering_angle);
-
-        float vel = 0;
 
         if (target.v > .01 && target.v < .4) {
             target.v = .4;
@@ -218,8 +238,7 @@ private:
             target.v = -.4;
         }
 
-        // publish_ackermann_drive(steering_angle, vel);
-        publish_ackermann_drive(target.tau, target.v);
+        publish_ackermann_drive(steering_angle, target.v);
     }
 
     void trajectory_callback(const cev_msgs::msg::Trajectory::SharedPtr msg) {
